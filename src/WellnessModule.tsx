@@ -24,6 +24,12 @@ export default function WellnessModule({
   const [selectedEventKey, setSelectedEventKey] = useState<string>('');
   const [loading, setLoading] = useState(true);
 
+  // Estados do Modal de Eliminação e Alertas
+  const [deleteTarget, setDeleteTarget] = useState<PlayerWellness | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [alertMessage, setAlertMessage] = useState<string | null>(null);
+
   const activeTeam = JSON.parse(localStorage.getItem('scoutpro_active_team') || '{}');
 
   const agendaItems: AgendaItem[] = [
@@ -85,6 +91,58 @@ export default function WellnessModule({
     return w.eventType === type && w.eventId === id;
   });
 
+  // Eliminar resposta individual
+  const handleDeleteSingle = async () => {
+    if (!deleteTarget?.id) return;
+    setDeleting(true);
+
+    const { error } = await supabase
+      .from('player_wellness')
+      .delete()
+      .eq('id', deleteTarget.id);
+
+    setDeleting(false);
+
+    if (error) {
+      setDeleteTarget(null);
+      setAlertMessage(`Erro ao eliminar resposta: ${error.message}`);
+      return;
+    }
+
+    setWellnessData((prev) => prev.filter((w) => w.id !== deleteTarget.id));
+    setDeleteTarget(null);
+  };
+
+  // Eliminar todas as respostas do filtro selecionado
+  const handleDeleteFiltered = async () => {
+    const idsToDelete = filteredWellness
+      .map((w) => w.id)
+      .filter((id): id is string => Boolean(id));
+
+    if (idsToDelete.length === 0) {
+      setConfirmClearAll(false);
+      return;
+    }
+
+    setDeleting(true);
+    const { error } = await supabase
+      .from('player_wellness')
+      .delete()
+      .in('id', idsToDelete);
+
+    setDeleting(false);
+
+    if (error) {
+      setConfirmClearAll(false);
+      setAlertMessage(`Erro ao limpar respostas: ${error.message}`);
+      return;
+    }
+
+    const removedSet = new Set(idsToDelete);
+    setWellnessData((prev) => prev.filter((w) => !w.id || !removedSet.has(w.id)));
+    setConfirmClearAll(false);
+  };
+
   const totalResponses = filteredWellness.length;
   const totalSquad = players.length;
   const responseRate = totalSquad > 0 ? Math.round((totalResponses / totalSquad) * 100) : 0;
@@ -111,8 +169,17 @@ export default function WellnessModule({
 
   const getPlayerById = (id: string) => players.find((p) => p.id === id);
 
+  const getEventLabel = (w: PlayerWellness) => {
+    const found = agendaItems.find((a) => a.type === w.eventType && a.id === w.eventId);
+    const dateStr = new Date(w.eventDate).toLocaleDateString('pt-PT');
+    if (found) {
+      return `${w.eventType === 'match' ? '🏟️ vs' : '⚽'} ${found.title} (${dateStr})`;
+    }
+    return `${w.eventType === 'match' ? '🏟️ Jogo' : '⚽ Treino'} (${dateStr})`;
+  };
+
   return (
-    <div className="p-2 md:p-6 max-w-6xl mx-auto space-y-6">
+    <div className="p-2 md:p-6 max-w-6xl mx-auto space-y-6 relative">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800/60 pb-6">
         <div>
           <h2 className="text-2xl font-semibold text-white tracking-tight mb-1">
@@ -213,7 +280,9 @@ export default function WellnessModule({
           <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-5">
             <div className="flex flex-col sm:flex-row justify-between text-xs font-semibold text-slate-400 mb-2 gap-2">
               <span>
-                Adesão: {totalResponses} de {totalSquad} atletas ({responseRate}%)
+                {selectedEventKey === 'ALL'
+                  ? `Total no histórico: ${totalResponses} resposta(s)`
+                  : `Adesão: ${totalResponses} de ${totalSquad} atletas (${responseRate}%)`}
               </span>
               <span className="flex gap-4">
                 <span className="text-emerald-400">● Bem {pctGood}%</span>
@@ -230,9 +299,19 @@ export default function WellnessModule({
 
           {/* Lista Detalhada de Respostas */}
           <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-5 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-              Respostas Individuais
-            </h3>
+            <div className="flex justify-between items-center mb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Respostas Individuais ({filteredWellness.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(true)}
+                className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-red-500/10 text-red-400 hover:bg-red-600 hover:text-white border border-red-500/20 transition-colors"
+              >
+                🗑️ Limpar Respostas ({filteredWellness.length})
+              </button>
+            </div>
+
             {filteredWellness.map((w) => {
               const player = getPlayerById(w.playerId);
               return (
@@ -251,8 +330,15 @@ export default function WellnessModule({
                       )}
                     </div>
                     <div>
-                      <p className="text-sm font-bold text-white">{player?.name || 'Atleta'}</p>
-                      <p className="text-xs text-slate-400">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-white">{player?.name || 'Atleta'}</p>
+                        {selectedEventKey === 'ALL' && (
+                          <span className="text-[10px] font-semibold bg-slate-800 text-slate-300 px-2 py-0.5 rounded border border-slate-700">
+                            {getEventLabel(w)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400 mt-0.5">
                         {player?.position || '-'}
                         {w.hasPain && (
                           <span className="text-red-400 font-semibold ml-2">
@@ -264,7 +350,7 @@ export default function WellnessModule({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 text-xs font-bold">
+                  <div className="flex items-center gap-2 text-xs font-bold w-full sm:w-auto justify-end">
                     <span
                       className={`px-3 py-1.5 rounded-lg border ${
                         w.sleepQuality >= 4
@@ -287,6 +373,14 @@ export default function WellnessModule({
                     >
                       💪 Estado: {w.currentFeeling}/5
                     </span>
+                    <button
+                      type="button"
+                      title="Eliminar resposta"
+                      onClick={() => setDeleteTarget(w)}
+                      className="w-8 h-8 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-600 hover:text-white border border-red-500/20 flex items-center justify-center transition-colors shrink-0"
+                    >
+                      🗑️
+                    </button>
                   </div>
                 </div>
               );
@@ -311,6 +405,89 @@ export default function WellnessModule({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal Interno: Confirmar Eliminação Individual */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/80 backdrop-blur-sm p-4">
+          <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
+            <h3 className="text-lg font-bold text-white mb-2">🗑️ Eliminar Resposta</h3>
+            <p className="text-sm text-slate-400 mb-6">
+              Tem a certeza que deseja eliminar o check-in de{' '}
+              <strong className="text-white">
+                {getPlayerById(deleteTarget.playerId)?.name || 'este atleta'}
+              </strong>
+              ? O atleta passará novamente para a lista de pendentes neste evento.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDeleteSingle}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-500 transition-colors disabled:opacity-50"
+              >
+                {deleting ? 'A eliminar...' : 'Eliminar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Interno: Confirmar Limpeza em Lote */}
+      {confirmClearAll && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/80 backdrop-blur-sm p-4">
+          <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
+            <h3 className="text-lg font-bold text-white mb-2">🗑️ Limpar Respostas</h3>
+            <p className="text-sm text-slate-400 mb-6">
+              Tem a certeza que deseja eliminar todas as{' '}
+              <strong className="text-white">{filteredWellness.length} resposta(s)</strong>{' '}
+              listadas neste filtro? Esta ação não pode ser desfeita.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(false)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDeleteFiltered}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-500 transition-colors disabled:opacity-50"
+              >
+                {deleting ? 'A eliminar...' : 'Eliminar Tudo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Interno: Aviso de Erro */}
+      {alertMessage && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/80 backdrop-blur-sm p-4">
+          <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
+            <h3 className="text-lg font-bold text-white mb-2">Erro</h3>
+            <p className="text-sm text-slate-400 mb-6">{alertMessage}</p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setAlertMessage(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-colors"
+              >
+                OK
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
