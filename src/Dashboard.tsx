@@ -10,6 +10,10 @@ interface ScoutDashboardProps {
   onDeleteTraining: (id: string) => Promise<void>;
   onUpdateMatchday: (id: string, date: string, opponent: string) => Promise<void>;
   onDeleteMatchday: (id: string) => Promise<void>;
+  onBulkCreate: (
+    trainings: { date: string; theme: string }[],
+    matches: { date: string; opponent: string }[]
+  ) => Promise<void>;
 }
 
 interface ScoutBalloonEvent {
@@ -25,7 +29,22 @@ interface CalendarSlot {
   inActiveMonth: boolean;
 }
 
+interface BulkMatchRow {
+  isoDate: string;
+  opponent: string;
+  enabled: boolean;
+}
+
 const WEEK_HEADERS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+const WEEK_FULL_NAMES = [
+  'Segunda-feira',
+  'Terça-feira',
+  'Quarta-feira',
+  'Quinta-feira',
+  'Sexta-feira',
+  'Sábado',
+  'Domingo',
+];
 
 function formatLocalIso(y: number, m: number, d: number): string {
   const dt = new Date(y, m, d);
@@ -33,6 +52,12 @@ function formatLocalIso(y: number, m: number, d: number): string {
   const mm = String(dt.getMonth() + 1).padStart(2, '0');
   const dd = String(dt.getDate()).padStart(2, '0');
   return `${yy}-${mm}-${dd}`;
+}
+
+function formatPtDate(iso: string): string {
+  const parts = iso.split('-');
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 function buildScoutCalendarSlots(focusYear: number, focusMonth: number): CalendarSlot[] {
@@ -71,6 +96,19 @@ function buildScoutCalendarSlots(focusYear: number, focusMonth: number): Calenda
   return slots;
 }
 
+// Devolve todas as datas de um mês que calham num determinado dia da semana (0=Seg ... 6=Dom)
+function getWeekdayDatesInMonth(year: number, month: number, targetWeekday: number): string[] {
+  const dates: string[] = [];
+  const totalDays = new Date(year, month + 1, 0).getDate();
+  for (let d = 1; d <= totalDays; d++) {
+    const weekdayIdx = (new Date(year, month, d).getDay() + 6) % 7;
+    if (weekdayIdx === targetWeekday) {
+      dates.push(formatLocalIso(year, month, d));
+    }
+  }
+  return dates;
+}
+
 export default function Dashboard({
   onNavigate,
   isAdmin,
@@ -80,6 +118,7 @@ export default function Dashboard({
   onDeleteTraining,
   onUpdateMatchday,
   onDeleteMatchday,
+  onBulkCreate,
 }: ScoutDashboardProps) {
   const now = new Date();
   const todayIso = formatLocalIso(now.getFullYear(), now.getMonth(), now.getDate());
@@ -87,11 +126,28 @@ export default function Dashboard({
   const [cursorYear, setCursorYear] = useState(now.getFullYear());
   const [cursorMonth, setCursorMonth] = useState(now.getMonth());
 
-  const [editTarget, setEditTarget] = useState(null as ScoutBalloonEvent | null);
+  const [editTarget, setEditTarget] = useState<ScoutBalloonEvent | null>(null);
   const [draftDate, setDraftDate] = useState('');
   const [draftLabel, setDraftLabel] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState(null as ScoutBalloonEvent | null);
+  const [deleteTarget, setDeleteTarget] = useState<ScoutBalloonEvent | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Estados do Gerador do Mês em Bulk
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [bulkTrainingDays, setBulkTrainingDays] = useState<number[]>([1, 3, 4]); // Ter, Qui, Sex
+  const [bulkThemes, setBulkThemes] = useState<Record<number, string>>({
+    0: 'Recuperação / Técnico',
+    1: 'Físico / Técnico-Tático',
+    2: 'Organização Tática',
+    3: 'Modelo de Jogo',
+    4: 'Ativação e Bolas Paradas',
+    5: 'Sessão de Treino',
+    6: 'Sessão de Treino',
+  });
+  const [matchPreset, setMatchPreset] = useState<'dom' | 'sab' | 'none'>('dom');
+  const [bulkMatches, setBulkMatches] = useState<BulkMatchRow[]>([]);
+  const [extraMatchDate, setExtraMatchDate] = useState('');
+  const [skipExisting, setSkipExisting] = useState(true);
 
   const activeTeam = JSON.parse(localStorage.getItem('scoutpro_active_team') || '{}');
 
@@ -109,7 +165,7 @@ export default function Dashboard({
   );
 
   const eventsByDay = useMemo(() => {
-    const map: { [key: string]: ScoutBalloonEvent[] } = {};
+    const map: Record<string, ScoutBalloonEvent[]> = {};
 
     trainingPlans.forEach((t) => {
       const key = t.date;
@@ -148,6 +204,102 @@ export default function Dashboard({
     setCursorMonth(current.getMonth());
   };
 
+  // ==========================================
+  // LÓGICA DE GERAÇÃO DO MÊS EM BULK
+  // ==========================================
+  const applyMatchPreset = (preset: 'dom' | 'sab' | 'none', year = cursorYear, month = cursorMonth) => {
+    setMatchPreset(preset);
+    if (preset === 'none') {
+      setBulkMatches([]);
+      return;
+    }
+    const targetWeekday = preset === 'dom' ? 6 : 5;
+    const dates = getWeekdayDatesInMonth(year, month, targetWeekday);
+    setBulkMatches((prev) =>
+      dates.map((iso, idx) => ({
+        isoDate: iso,
+        opponent: prev[idx]?.opponent || '',
+        enabled: true,
+      }))
+    );
+  };
+
+  const openBulkGenerator = () => {
+    applyMatchPreset('dom', cursorYear, cursorMonth);
+    setExtraMatchDate(formatLocalIso(cursorYear, cursorMonth, 1));
+    setShowBulkModal(true);
+  };
+
+  const toggleBulkTrainingDay = (weekdayIdx: number) => {
+    setBulkTrainingDays((prev) =>
+      prev.includes(weekdayIdx)
+        ? prev.filter((d) => d !== weekdayIdx)
+        : [...prev, weekdayIdx].sort((a, b) => a - b)
+    );
+  };
+
+  const handleAddExtraMatchDate = () => {
+    if (!extraMatchDate) return;
+    if (bulkMatches.some((m) => m.isoDate === extraMatchDate)) return;
+    setBulkMatches((prev) =>
+      [...prev, { isoDate: extraMatchDate, opponent: '', enabled: true }].sort((a, b) =>
+        a.isoDate.localeCompare(b.isoDate)
+      )
+    );
+  };
+
+  // Cálculo em tempo real dos treinos e jogos que vão ser gerados no mês ativo
+  const bulkPreview = useMemo(() => {
+    const activeMatchDates = new Set(
+      bulkMatches.filter((m) => m.enabled).map((m) => m.isoDate)
+    );
+
+    const matchesToCreate = bulkMatches
+      .filter((m) => {
+        if (!m.enabled) return false;
+        if (skipExisting && (eventsByDay[m.isoDate]?.length ?? 0) > 0) return false;
+        return true;
+      })
+      .map((m) => ({
+        date: m.isoDate,
+        opponent: m.opponent.trim() || 'A definir',
+      }));
+
+    const trainingsToCreate: { date: string; theme: string }[] = [];
+    const totalDays = new Date(cursorYear, cursorMonth + 1, 0).getDate();
+
+    for (let d = 1; d <= totalDays; d++) {
+      const iso = formatLocalIso(cursorYear, cursorMonth, d);
+      const weekdayIdx = (new Date(cursorYear, cursorMonth, d).getDay() + 6) % 7;
+
+      if (!bulkTrainingDays.includes(weekdayIdx)) continue;
+      // Se há jogo marcado neste dia, não cria treino sobreposto
+      if (activeMatchDates.has(iso)) continue;
+      if (skipExisting && (eventsByDay[iso]?.length ?? 0) > 0) continue;
+
+      trainingsToCreate.push({
+        date: iso,
+        theme: (bulkThemes[weekdayIdx] || 'Sessão de Treino').trim() || 'Sessão de Treino',
+      });
+    }
+
+    return { trainingsToCreate, matchesToCreate };
+  }, [bulkMatches, bulkTrainingDays, bulkThemes, cursorYear, cursorMonth, eventsByDay, skipExisting]);
+
+  const handleConfirmBulk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const { trainingsToCreate, matchesToCreate } = bulkPreview;
+    if (trainingsToCreate.length === 0 && matchesToCreate.length === 0) return;
+
+    setBusy(true);
+    await onBulkCreate(trainingsToCreate, matchesToCreate);
+    setBusy(false);
+    setShowBulkModal(false);
+  };
+
+  // ==========================================
+  // EDIÇÃO E ELIMINAÇÃO INDIVIDUAL
+  // ==========================================
   const startEdit = (ev: ScoutBalloonEvent) => {
     setEditTarget(ev);
     setDraftDate(ev.isoDate);
@@ -181,6 +333,7 @@ export default function Dashboard({
 
   return (
     <div className="p-2 md:p-6 max-w-7xl mx-auto space-y-6">
+      {/* Topo e Atalhos */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800/60 pb-5">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-blue-400">
@@ -192,6 +345,13 @@ export default function Dashboard({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={openBulkGenerator}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-950/40 transition-colors flex items-center gap-1.5"
+          >
+            ⚡ Planear Mês (Bulk)
+          </button>
           <button
             type="button"
             onClick={() => onNavigate('wellness')}
@@ -216,6 +376,7 @@ export default function Dashboard({
         </div>
       </div>
 
+      {/* Cartão do Calendário Mensal */}
       <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-4 md:p-6 shadow-xl">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-5">
           <div className="flex items-center gap-3">
@@ -255,6 +416,7 @@ export default function Dashboard({
           </div>
         </div>
 
+        {/* Grelha Mensal Responsiva */}
         <div className="overflow-x-auto custom-scrollbar pb-2">
           <div className="min-w-[760px]">
             <div className="grid grid-cols-7 gap-2 mb-2">
@@ -347,6 +509,241 @@ export default function Dashboard({
         </div>
       </div>
 
+      {/* ==========================================
+          MODAL: GERAR MÊS COMPLETO (BULK)
+      ========================================== */}
+      {showBulkModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/85 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="bg-[#151c2c] border border-slate-700/70 rounded-2xl p-6 max-w-2xl w-full shadow-2xl my-auto max-h-[92vh] overflow-y-auto custom-scrollbar">
+            <div className="flex justify-between items-start pb-4 mb-5 border-b border-slate-800">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-400">
+                  Planeamento Rápido em Lote
+                </span>
+                <h3 className="text-xl font-bold text-white mt-0.5">
+                  ⚡ Planear Mês — {monthTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkModal(false)}
+                className="text-slate-400 hover:text-white text-lg font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmBulk} className="space-y-6">
+              {/* 1. DIAS DE TREINO SEMANAIS */}
+              <div className="bg-[#0f1523] border border-slate-800 rounded-xl p-4 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-blue-400 mb-1">
+                    1. Padrão Semanal de Treinos
+                  </label>
+                  <p className="text-[11px] text-slate-400">
+                    Selecione os dias da semana em que a equipa treina e ajuste o tema padrão.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1.5">
+                  {WEEK_HEADERS.map((label, idx) => {
+                    const active = bulkTrainingDays.includes(idx);
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => toggleBulkTrainingDay(idx)}
+                        className={`py-2.5 rounded-lg text-xs font-bold border transition-all ${
+                          active
+                            ? 'bg-blue-600 border-blue-400 text-white shadow-sm'
+                            : 'bg-[#151c2c] border-slate-700/70 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {bulkTrainingDays.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                    {bulkTrainingDays.map((dayIdx) => (
+                      <div key={dayIdx} className="flex items-center gap-3">
+                        <span className="w-28 text-xs font-semibold text-slate-300 shrink-0">
+                          {WEEK_FULL_NAMES[dayIdx]}
+                        </span>
+                        <input
+                          type="text"
+                          value={bulkThemes[dayIdx] || ''}
+                          onChange={(e) =>
+                            setBulkThemes((prev) => ({ ...prev, [dayIdx]: e.target.value }))
+                          }
+                          placeholder="Tema do treino..."
+                          className="flex-1 bg-[#151c2c] border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. JOGOS DO MÊS */}
+              <div className="bg-[#0f1523] border border-slate-800 rounded-xl p-4 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-amber-400 mb-0.5">
+                      2. Jogos do Mês
+                    </label>
+                    <p className="text-[11px] text-slate-400">
+                      Indique os adversários de cada jornada (vazio grava como &quot;A definir&quot;).
+                    </p>
+                  </div>
+
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => applyMatchPreset('dom')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                        matchPreset === 'dom'
+                          ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                          : 'bg-[#151c2c] border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      Domingos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyMatchPreset('sab')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                        matchPreset === 'sab'
+                          ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                          : 'bg-[#151c2c] border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      Sábados
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyMatchPreset('none')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                        matchPreset === 'none'
+                          ? 'bg-slate-700 border-slate-500 text-white'
+                          : 'bg-[#151c2c] border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      Sem Jogos
+                    </button>
+                  </div>
+                </div>
+
+                {bulkMatches.length > 0 && (
+                  <div className="space-y-2">
+                    {bulkMatches.map((m, index) => (
+                      <div
+                        key={m.isoDate}
+                        className={`flex items-center gap-2.5 p-2 rounded-lg border ${
+                          m.enabled
+                            ? 'bg-[#151c2c] border-slate-700/80'
+                            : 'bg-[#151c2c]/40 border-slate-800 opacity-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={m.enabled}
+                          onChange={(e) =>
+                            setBulkMatches((prev) =>
+                              prev.map((row, i) =>
+                                i === index ? { ...row, enabled: e.target.checked } : row
+                              )
+                            )
+                          }
+                          className="accent-amber-500 w-4 h-4 cursor-pointer"
+                          title="Ativar / Folga"
+                        />
+                        <span className="text-xs font-bold text-amber-300 w-24 shrink-0">
+                          {formatPtDate(m.isoDate)}
+                        </span>
+                        <input
+                          type="text"
+                          disabled={!m.enabled}
+                          value={m.opponent}
+                          onChange={(e) =>
+                            setBulkMatches((prev) =>
+                              prev.map((row, i) =>
+                                i === index ? { ...row, opponent: e.target.value } : row
+                              )
+                            )
+                          }
+                          placeholder="Adversário (ex: SC Braga)..."
+                          className="flex-1 bg-[#0f1523] border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:ring-1 focus:ring-amber-500"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Adicionar jogo extra (ex: jornada a meio da semana / Taça) */}
+                <div className="flex items-center gap-2 pt-2 border-t border-slate-800/80">
+                  <input
+                    type="date"
+                    value={extraMatchDate}
+                    onChange={(e) => setExtraMatchDate(e.target.value)}
+                    className="bg-[#151c2c] border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddExtraMatchDate}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                  >
+                    + Jogo Extra
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. OPÇÕES E RESUMO */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl p-4">
+                <label className="flex items-center gap-2.5 text-xs text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={skipExisting}
+                    onChange={(e) => setSkipExisting(e.target.checked)}
+                    className="accent-indigo-500 w-4 h-4"
+                  />
+                  Ignorar dias que já tenham eventos marcados
+                </label>
+
+                <span className="text-xs font-bold text-indigo-300">
+                  Resumo: {bulkPreview.trainingsToCreate.length} treino(s) e{' '}
+                  {bulkPreview.matchesToCreate.length} jogo(s)
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkModal(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    busy ||
+                    (bulkPreview.trainingsToCreate.length === 0 &&
+                      bulkPreview.matchesToCreate.length === 0)
+                  }
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-lg transition-colors disabled:opacity-40"
+                >
+                  {busy ? 'A gerar mês...' : `Criar Calendário de ${monthTitle}`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Interno: Editar Balão */}
       {editTarget && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/80 backdrop-blur-sm p-4">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-md w-full shadow-2xl">
@@ -405,6 +802,7 @@ export default function Dashboard({
         </div>
       )}
 
+      {/* Modal Interno: Confirmar Eliminação */}
       {deleteTarget && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/80 backdrop-blur-sm p-4">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
@@ -416,7 +814,7 @@ export default function Dashboard({
               <strong className="text-white">
                 {deleteTarget.kind === 'match' ? `vs ${deleteTarget.label}` : deleteTarget.label}
               </strong>{' '}
-              ({new Date(deleteTarget.isoDate).toLocaleDateString('pt-PT')})?
+              ({formatPtDate(deleteTarget.isoDate)})?
             </p>
 
             <div className="flex justify-end gap-3">

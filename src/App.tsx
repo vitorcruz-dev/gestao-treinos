@@ -708,6 +708,59 @@ export default function App() {
                     setMatchdayPlans((prev) => prev.filter((m) => String(m.id) !== String(id)));
                   }
                 }}
+                onBulkCreate={async (newTrainings, newMatches) => {
+                  if (newTrainings.length > 0) {
+                    const tPayloads = newTrainings.map((t) => ({
+                      team_id: activeTeam.id,
+                      date: t.date,
+                      theme: t.theme,
+                      exercises: [],
+                      final_appreciation: '',
+                      board_image: '',
+                    }));
+                    const { data: tData, error: tErr } = await supabase
+                      .from('training_plans')
+                      .insert(tPayloads)
+                      .select();
+                    if (tErr) {
+                      alert('Erro ao gerar treinos em lote: ' + tErr.message);
+                    } else if (tData) {
+                      setTrainingPlans((prev) =>
+                        [...tData.map(mapPlan), ...prev].sort((a, b) =>
+                          b.date.localeCompare(a.date)
+                        )
+                      );
+                    }
+                  }
+
+                  if (newMatches.length > 0) {
+                    const mPayloads = newMatches.map((m) => ({
+                      team_id: activeTeam.id,
+                      date: m.date,
+                      opponent: m.opponent,
+                      game_objectives: '',
+                      pressure_type: 'media',
+                      pressure_notes: '',
+                      warmup_exercises: [],
+                      starting_eleven: [],
+                      offensive_corners: '',
+                      defensive_corners: '',
+                    }));
+                    const { data: mData, error: mErr } = await supabase
+                      .from('matchday_plans')
+                      .insert(mPayloads)
+                      .select();
+                    if (mErr) {
+                      alert('Erro ao gerar jogos em lote: ' + mErr.message);
+                    } else if (mData) {
+                      setMatchdayPlans((prev) =>
+                        [...mData.map(mapMatchday), ...prev].sort((a, b) =>
+                          b.date.localeCompare(a.date)
+                        )
+                      );
+                    }
+                  }
+                }}
               />
             )}
 
