@@ -358,6 +358,7 @@ export default function App() {
               <Dashboard
                 onNavigate={setActiveTab}
                 isAdmin={isAdmin}
+                players={playersList}
                 trainingPlans={trainingPlans}
                 matchdayPlans={matchdayPlans}
                 onUpdateTraining={async (id, date, theme) => {
