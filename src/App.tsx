@@ -354,7 +354,34 @@ export default function App() {
 
         <main className="flex-1 overflow-x-hidden overflow-y-auto p-4 md:p-8 text-slate-200 pb-24 md:pb-12 custom-scrollbar">
           <div className="max-w-7xl mx-auto" key={activeTeam.id}>
-            {activeTab === 'dashboard' && <Dashboard onNavigate={setActiveTab} />}
+            {activeTab === 'dashboard' && (
+              <Dashboard
+                onNavigate={setActiveTab}
+                isAdmin={isAdmin}
+                trainingPlans={trainingPlans}
+                matchdayPlans={matchdayPlans}
+                onUpdateTraining={async (id, date, theme) => {
+                  const { error } = await supabase.from('training_plans').update({ date, theme }).eq('id', id);
+                  if (error) alert('Erro ao atualizar treino: ' + error.message);
+                  else setTrainingPlans(prev => prev.map(t => t.id === id ? { ...t, date, theme } : t));
+                }}
+                onDeleteTraining={async (id) => {
+                  const { error } = await supabase.from('training_plans').delete().eq('id', id);
+                  if (error) alert('Erro ao eliminar treino: ' + error.message);
+                  else setTrainingPlans(prev => prev.filter(t => t.id !== id));
+                }}
+                onUpdateMatchday={async (id, date, opponent) => {
+                  const { error } = await supabase.from('matchday_plans').update({ date, opponent }).eq('id', id);
+                  if (error) alert('Erro ao atualizar jogo: ' + error.message);
+                  else setMatchdayPlans(prev => prev.map(m => m.id === id ? { ...m, date, opponent } : m));
+                }}
+                onDeleteMatchday={async (id) => {
+                  const { error } = await supabase.from('matchday_plans').delete().eq('id', id);
+                  if (error) alert('Erro ao eliminar jogo: ' + error.message);
+                  else setMatchdayPlans(prev => prev.filter(m => m.id !== id));
+                }}
+              />
+            )}
             {activeTab === 'admin' && isAdmin && <AdminModule />}
             {activeTab === 'players' && <PlayersModule />}
             {activeTab === 'training_plan' && <TrainingPlannerModule plans={trainingPlans} onAddPlan={handleAddTrainingPlan} onUpdatePlan={handleUpdateTrainingPlan} />}
