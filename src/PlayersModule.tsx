@@ -15,13 +15,17 @@ interface SquadPlayer {
 }
 
 const POSITION_OPTIONS = [
-  { value: 'GR', label: 'GR — Guarda-Redes' },
-  { value: 'DEF', label: 'DEF — Defesa' },
-  { value: 'MED', label: 'MED — Médio' },
-  { value: 'AVA', label: 'AVA — Avançado' },
+  'Guarda-Redes',
+  'Defesa Central',
+  'Defesa Lateral',
+  'Médio Defensivo',
+  'Médio Centro',
+  'Médio Ofensivo',
+  'Extremo',
+  'Avançado Centro',
 ];
 
-const FOOT_OPTIONS = ['Direito', 'Esquerdo', 'Ambidestro'];
+const FOOT_OPTIONS = ['Destro', 'Esquerdino', 'Ambidestro'];
 
 function getPlayerSector(pos: string): 'GR' | 'DEF' | 'MED' | 'AVA' {
   const p = (pos || '').toLowerCase();
@@ -105,19 +109,17 @@ export default function PlayersModule(): React.ReactElement {
   const [search, setSearch] = useState('');
   const [sectorFilter, setSectorFilter] = useState<'ALL' | 'GR' | 'DEF' | 'MED' | 'AVA'>('ALL');
 
-  // Estados do Formulário (Criar / Editar Atleta)
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingPlayer, setEditingPlayer] = useState<SquadPlayer | null>(null);
   const [name, setName] = useState('');
-  const [position, setPosition] = useState('MED');
-  const [preferredFoot, setPreferredFoot] = useState('Direito');
+  const [position, setPosition] = useState('Médio Centro');
+  const [preferredFoot, setPreferredFoot] = useState('Destro');
   const [birthDate, setBirthDate] = useState('');
   const [age, setAge] = useState<string>('');
   const [notes, setNotes] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // Modais Internos: Repor PIN, Eliminar Atleta e Avisos
   const [resetPinTarget, setResetPinTarget] = useState<SquadPlayer | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SquadPlayer | null>(null);
   const [feedbackModal, setFeedbackModal] = useState<{
@@ -133,8 +135,8 @@ export default function PlayersModule(): React.ReactElement {
     teamId: row.team_id,
     name: row.name || '',
     age: row.age || 0,
-    position: row.position || 'MED',
-    preferredFoot: row.preferred_foot || 'Direito',
+    position: row.position || 'Médio Centro',
+    preferredFoot: row.preferred_foot || 'Destro',
     birthDate: row.birth_date || '',
     notes: row.notes || '',
     photoUrl: row.photo_url || '',
@@ -177,8 +179,8 @@ export default function PlayersModule(): React.ReactElement {
   const openCreateModal = () => {
     setEditingPlayer(null);
     setName('');
-    setPosition('MED');
-    setPreferredFoot('Direito');
+    setPosition('Médio Centro');
+    setPreferredFoot('Destro');
     setBirthDate('');
     setAge('');
     setNotes('');
@@ -189,8 +191,8 @@ export default function PlayersModule(): React.ReactElement {
   const openEditModal = (player: SquadPlayer) => {
     setEditingPlayer(player);
     setName(player.name);
-    setPosition(player.position || 'MED');
-    setPreferredFoot(player.preferredFoot || 'Direito');
+    setPosition(player.position || 'Médio Centro');
+    setPreferredFoot(player.preferredFoot || 'Destro');
     setBirthDate(player.birthDate || '');
     setAge(player.age ? String(player.age) : '');
     setNotes(player.notes || '');
@@ -305,9 +307,6 @@ export default function PlayersModule(): React.ReactElement {
     }
   };
 
-  // ==========================================
-  // REPOR PIN DO ATLETA PARA 0000
-  // ==========================================
   const handleConfirmResetPin = async () => {
     if (!resetPinTarget) return;
     setSaving(true);
@@ -373,27 +372,27 @@ export default function PlayersModule(): React.ReactElement {
   };
 
   const hasCustomPositionOption =
-    position && !POSITION_OPTIONS.some((opt) => opt.value === position);
+    position && !POSITION_OPTIONS.includes(position);
   const hasCustomFootOption =
     preferredFoot && !FOOT_OPTIONS.includes(preferredFoot);
 
   return (
     <div className="p-2 md:p-6 max-w-6xl mx-auto space-y-6 relative">
       {/* Cabeçalho */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800/60 pb-6">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-800/60 pb-6">
         <div>
           <h2 className="text-2xl font-semibold text-white tracking-tight mb-1">
             👕 Plantel ({players.length})
           </h2>
           <p className="text-sm text-slate-400">
-            Gestão de fichas individuais e reposição do PIN de acesso dos atletas.
+            Gestão de atletas e reposição do PIN de acesso ao portal.
           </p>
         </div>
 
         <button
           type="button"
           onClick={openCreateModal}
-          className="bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-lg transition-colors flex items-center gap-2"
+          className="whitespace-nowrap bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-lg transition-colors flex items-center gap-2"
         >
           <span>+</span> Adicionar Atleta
         </button>
@@ -427,7 +426,7 @@ export default function PlayersModule(): React.ReactElement {
         </div>
       </div>
 
-      {/* Grelha de Atletas */}
+      {/* Lista Horizontal de Atletas */}
       {loading ? (
         <div className="text-center py-12 text-slate-400 text-sm">A carregar plantel...</div>
       ) : filteredPlayers.length === 0 ? (
@@ -439,88 +438,94 @@ export default function PlayersModule(): React.ReactElement {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="space-y-2.5">
           {filteredPlayers.map((player) => {
             const isDefaultPin = !player.pin || player.pin === '0000';
 
             return (
               <div
                 key={player.id}
-                className="bg-[#151c2c] border border-slate-800/90 hover:border-slate-700 rounded-2xl p-5 flex flex-col justify-between gap-4 shadow-sm transition-colors"
+                className="bg-[#151c2c] border border-slate-800/90 hover:border-slate-700 rounded-xl px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors"
               >
-                <div>
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-14 h-14 rounded-full bg-blue-600/20 border-2 border-blue-500/30 overflow-hidden flex items-center justify-center text-blue-400 font-bold text-lg shrink-0">
-                      {player.photoUrl ? (
-                        <img
-                          src={player.photoUrl}
-                          alt={player.name}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        player.name.charAt(0)
-                      )}
-                    </div>
-
-                    <div className="flex-1 overflow-hidden">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 border border-blue-500/30">
-                          {player.position}
-                        </span>
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${
-                            isDefaultPin
-                              ? 'bg-slate-800/80 border-slate-700 text-slate-400'
-                              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-                          }`}
-                        >
-                          {isDefaultPin ? '🔑 PIN: 0000' : '🔒 PIN Personalizado'}
-                        </span>
-                      </div>
-                      <h3 className="text-base font-bold text-white truncate mt-1.5">
-                        {player.name}
-                      </h3>
-                      <p className="text-xs text-slate-400">
-                        {player.age ? `${player.age} anos` : 'Idade n/d'} • Pé{' '}
-                        {player.preferredFoot || 'n/d'}
-                      </p>
-                    </div>
+                {/* Dados do Atleta */}
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div className="w-11 h-11 rounded-full bg-blue-600/20 border border-blue-500/30 overflow-hidden flex items-center justify-center text-blue-400 font-bold text-sm shrink-0">
+                    {player.photoUrl ? (
+                      <img
+                        src={player.photoUrl}
+                        alt={player.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      player.name.charAt(0)
+                    )}
                   </div>
 
-                  {player.notes && (
-                    <p className="text-xs text-slate-400 mt-3 pt-3 border-t border-slate-800/70 line-clamp-2">
-                      {player.notes}
-                    </p>
-                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm md:text-base font-bold text-white">
+                        {player.name}
+                      </h3>
+                      <span className="whitespace-nowrap text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-md bg-blue-600/15 text-blue-400 border border-blue-500/30">
+                        {player.position}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400 mt-0.5">
+                      <span>{player.age ? `${player.age} anos` : 'Idade n/d'}</span>
+                      <span className="text-slate-600">•</span>
+                      <span>Pé {player.preferredFoot || 'n/d'}</span>
+                      {player.notes && (
+                        <>
+                          <span className="text-slate-600">•</span>
+                          <span className="text-slate-400 truncate max-w-md">
+                            {player.notes}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
-                {/* Botões de Ação */}
-                <div className="flex items-center gap-2 pt-3 border-t border-slate-800/70">
-                  <button
-                    type="button"
-                    onClick={() => setResetPinTarget(player)}
-                    title="Repor PIN do atleta para 0000"
-                    className="flex-1 py-2 px-2.5 rounded-xl text-xs font-semibold bg-amber-500/10 text-amber-300 hover:bg-amber-500 hover:text-slate-950 border border-amber-500/25 transition-colors flex items-center justify-center gap-1"
+                {/* Estado do PIN + Botões numa única linha */}
+                <div className="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-2 pt-2.5 lg:pt-0 border-t lg:border-t-0 border-slate-800/70 shrink-0">
+                  <span
+                    className={`whitespace-nowrap text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border ${
+                      isDefaultPin
+                        ? 'bg-[#0f1523] border-slate-700/80 text-slate-400'
+                        : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                    }`}
                   >
-                    <span>🔑</span> Repor PIN
-                  </button>
+                    {isDefaultPin ? '🔑 PIN: 0000' : '🔒 PIN Ativo'}
+                  </span>
 
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(player)}
-                    className="flex-1 py-2 px-2.5 rounded-xl text-xs font-semibold bg-blue-500/10 text-blue-400 hover:bg-blue-600 hover:text-white border border-blue-500/25 transition-colors"
-                  >
-                    ✏️ Editar
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setResetPinTarget(player)}
+                      title="Repor PIN do atleta para 0000"
+                      className="whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-300 hover:bg-amber-500 hover:text-slate-950 border border-amber-500/25 transition-colors"
+                    >
+                      🔑 Repor PIN
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(player)}
-                    title="Eliminar atleta"
-                    className="w-9 h-9 rounded-xl bg-red-500/10 text-red-400 hover:bg-red-600 hover:text-white border border-red-500/25 flex items-center justify-center transition-colors shrink-0"
-                  >
-                    🗑️
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(player)}
+                      className="whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-500/10 text-blue-400 hover:bg-blue-600 hover:text-white border border-blue-500/25 transition-colors"
+                    >
+                      ✏️ Editar
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(player)}
+                      title="Eliminar atleta"
+                      className="w-8 h-8 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-600 hover:text-white border border-red-500/25 flex items-center justify-center transition-colors shrink-0"
+                    >
+                      🗑️
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -528,9 +533,7 @@ export default function PlayersModule(): React.ReactElement {
         </div>
       )}
 
-      {/* ==========================================
-          MODAL: CRIAR / EDITAR ATLETA
-      ========================================== */}
+      {/* MODAL: CRIAR / EDITAR ATLETA */}
       {showFormModal && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/85 backdrop-blur-sm p-4 overflow-y-auto">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-lg w-full shadow-2xl my-auto">
@@ -548,7 +551,6 @@ export default function PlayersModule(): React.ReactElement {
             </div>
 
             <form onSubmit={handleSavePlayer} className="space-y-4">
-              {/* Fotografia */}
               <div className="flex items-center gap-4 bg-[#0f1523] p-3.5 rounded-xl border border-slate-800">
                 <div className="w-14 h-14 rounded-full bg-slate-800 border border-slate-700 overflow-hidden flex items-center justify-center text-white font-bold text-lg shrink-0">
                   {photoUrl ? (
@@ -588,7 +590,7 @@ export default function PlayersModule(): React.ReactElement {
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Ex: Hugo Meleiro"
+                  placeholder="Ex: Daniel Cardoso"
                   className="w-full bg-[#0f1523] border border-slate-700 focus:border-blue-500 rounded-xl p-2.5 text-sm text-white outline-none"
                 />
               </div>
@@ -603,9 +605,9 @@ export default function PlayersModule(): React.ReactElement {
                     onChange={(e) => setPosition(e.target.value)}
                     className="w-full bg-[#0f1523] border border-slate-700 focus:border-blue-500 rounded-xl p-2.5 text-sm text-white outline-none"
                   >
-                    {POSITION_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
+                    {POSITION_OPTIONS.map((pos) => (
+                      <option key={pos} value={pos}>
+                        {pos}
                       </option>
                     ))}
                     {hasCustomPositionOption && (
@@ -658,7 +660,7 @@ export default function PlayersModule(): React.ReactElement {
                     max={60}
                     value={age}
                     onChange={(e) => setAge(e.target.value)}
-                    placeholder="Ex: 19"
+                    placeholder="Ex: 18"
                     className="w-full bg-[#0f1523] border border-slate-700 focus:border-blue-500 rounded-xl p-2.5 text-sm text-white outline-none"
                   />
                 </div>
@@ -666,18 +668,17 @@ export default function PlayersModule(): React.ReactElement {
 
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                  Notas / Observações
+                  Notas / Posições Secundárias
                 </label>
                 <textarea
                   rows={3}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Características técnicas, histórico físico, observações..."
+                  placeholder="Ex: Lateral esquerdo / Médio ofensivo..."
                   className="w-full bg-[#0f1523] border border-slate-700 focus:border-blue-500 rounded-xl p-2.5 text-sm text-white outline-none custom-scrollbar"
                 />
               </div>
 
-              {/* Secção de Reposição de PIN dentro da Edição */}
               {editingPlayer && (
                 <div className="bg-[#0f1523] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between gap-3">
                   <div>
@@ -722,9 +723,7 @@ export default function PlayersModule(): React.ReactElement {
         </div>
       )}
 
-      {/* ==========================================
-          MODAL INTERNO: CONFIRMAR REPOSIÇÃO DE PIN
-      ========================================== */}
+      {/* MODAL INTERNO: CONFIRMAR REPOSIÇÃO DE PIN */}
       {resetPinTarget && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#090e17]/85 backdrop-blur-sm p-4">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
@@ -755,9 +754,7 @@ export default function PlayersModule(): React.ReactElement {
         </div>
       )}
 
-      {/* ==========================================
-          MODAL INTERNO: CONFIRMAR ELIMINAÇÃO
-      ========================================== */}
+      {/* MODAL INTERNO: CONFIRMAR ELIMINAÇÃO */}
       {deleteTarget && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#090e17]/85 backdrop-blur-sm p-4">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
@@ -788,9 +785,7 @@ export default function PlayersModule(): React.ReactElement {
         </div>
       )}
 
-      {/* ==========================================
-          MODAL INTERNO: CONFIRMAÇÃO / ERRO
-      ========================================== */}
+      {/* MODAL INTERNO: CONFIRMAÇÃO / ERRO */}
       {feedbackModal && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[#090e17]/85 backdrop-blur-sm p-4">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
