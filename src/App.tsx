@@ -153,15 +153,15 @@ export default function App() {
   const [matchdayPlans, setMatchdayPlans] = useState<MatchdayPlan[]>([]);
   const [isAthleteMode, setIsAthleteMode] = useState(false);
 
-  const [currentUser, setCurrentUser] = useState<StaffMember null |>(() => {
+  const [currentUser, setCurrentUser] = useState<StaffMember | null>(() => {
     const savedUser = localStorage.getItem('scoutpro_user');
     return savedUser ? JSON.parse(savedUser) : null;
   });
 
-  const [pendingPasswordChangeUser, setPendingPasswordChangeUser] = useState<StaffMember null |>(null);
+  const [pendingPasswordChangeUser, setPendingPasswordChangeUser] = useState<StaffMember | null>(null);
   const [loginError, setLoginError] = useState('');
 
-  const [activeTeam, setActiveTeam] = useState<Team null |>(() => {
+  const [activeTeam, setActiveTeam] = useState<Team | null>(() => {
     const savedTeam = localStorage.getItem('scoutpro_active_team');
     return savedTeam ? JSON.parse(savedTeam) : null;
   });
@@ -221,6 +221,7 @@ export default function App() {
       .then(({ data }) => {
         if (data) setStaffList(data.map(mapStaff));
       });
+
     if (currentUser) {
       supabase
         .from('teams')
@@ -274,8 +275,10 @@ export default function App() {
         alert('Sessão terminada por inatividade.');
       }
     }, 30000);
+
     const activityEvents = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
     activityEvents.forEach((ev) => window.addEventListener(ev, updateActivity));
+
     return () => {
       clearInterval(intervalId);
       activityEvents.forEach((ev) => window.removeEventListener(ev, updateActivity));
@@ -409,10 +412,16 @@ export default function App() {
     );
   }
 
-  if (isAthleteMode) return <AthletePortal onExit="{()"> setIsAthleteMode(false)} />;
+  if (isAthleteMode) {
+    return <AthletePortal onExit={() => setIsAthleteMode(false)} />;
+  }
+
   if (!currentUser) {
     return (
-      <Login error="{loginError}" onAthleteMode="{()" onLogin="{handleLogin}"> setIsAthleteMode(true)}
+      <Login
+        onLogin={handleLogin}
+        error={loginError}
+        onAthleteMode={() => setIsAthleteMode(true)}
       />
     );
   }
@@ -458,7 +467,8 @@ export default function App() {
       .single();
     if (error) alert('Erro: ' + error.message);
     if (data) {
-      setTrainingPlans(trainingPlans.map((plan) => (plan.id === mapPlan(data).id ? mapPlan(data) : plan)));
+      const updated = mapPlan(data);
+      setTrainingPlans(trainingPlans.map((plan) => (plan.id === updated.id ? updated : plan)));
     }
   };
 
@@ -499,11 +509,16 @@ export default function App() {
     { id: 'account', label: 'Minha Conta', icon: '👤' },
   ];
 
-  if (isAdmin) menuItems.splice(1, 0, { id: 'admin', label: 'Staff', icon: '👥' });
+  if (isAdmin) {
+    menuItems.splice(1, 0, { id: 'admin', label: 'Staff', icon: '👥' });
+  }
 
   if (!activeTeam) {
     return (
-      <TeamSelection isAdmin="{isAdmin}" onSelectTeam="{(t)" teams="{teams}"> setActiveTeam(t)}
+      <TeamSelection
+        teams={teams}
+        isAdmin={isAdmin}
+        onSelectTeam={(t) => setActiveTeam(t)}
         onCreateTeam={handleCreateTeam}
         onLogout={handleLogout}
       />
@@ -646,56 +661,80 @@ export default function App() {
         <main className="flex-1 overflow-x-hidden overflow-y-auto p-4 md:p-8 text-slate-200 pb-24 md:pb-12 custom-scrollbar">
           <div className="max-w-7xl mx-auto" key={activeTeam.id}>
             {activeTab === 'dashboard' && (
-              <Dashboard (id, date, isAdmin="{isAdmin}" matchdayPlans="{matchdayPlans}" onNavigate="{setActiveTab}" onUpdateTraining="{async" trainingPlans="{trainingPlans}"> {
+              <Dashboard
+                onNavigate={setActiveTab}
+                isAdmin={isAdmin}
+                trainingPlans={trainingPlans}
+                matchdayPlans={matchdayPlans}
+                onUpdateTraining={async (id, date, theme) => {
                   const { error } = await supabase
                     .from('training_plans')
                     .update({ date, theme })
                     .eq('id', id);
-                  if (error) alert('Erro ao atualizar treino: ' + error.message);
-                  else {
+                  if (error) {
+                    alert('Erro ao atualizar treino: ' + error.message);
+                  } else {
                     setTrainingPlans((prev) =>
-                      prev.map((t) => (String(t.id) === id ? { ...t, date, theme } : t))
+                      prev.map((t) => (String(t.id) === String(id) ? { ...t, date, theme } : t))
                     );
                   }
                 }}
                 onDeleteTraining={async (id) => {
                   const { error } = await supabase.from('training_plans').delete().eq('id', id);
-                  if (error) alert('Erro ao eliminar treino: ' + error.message);
-                  else setTrainingPlans((prev) => prev.filter((t) => String(t.id) !== id));
+                  if (error) {
+                    alert('Erro ao eliminar treino: ' + error.message);
+                  } else {
+                    setTrainingPlans((prev) => prev.filter((t) => String(t.id) !== String(id)));
+                  }
                 }}
                 onUpdateMatchday={async (id, date, opponent) => {
                   const { error } = await supabase
                     .from('matchday_plans')
                     .update({ date, opponent })
                     .eq('id', id);
-                  if (error) alert('Erro ao atualizar jogo: ' + error.message);
-                  else {
+                  if (error) {
+                    alert('Erro ao atualizar jogo: ' + error.message);
+                  } else {
                     setMatchdayPlans((prev) =>
-                      prev.map((m) => (String(m.id) === id ? { ...m, date, opponent } : m))
+                      prev.map((m) => (String(m.id) === String(id) ? { ...m, date, opponent } : m))
                     );
                   }
                 }}
                 onDeleteMatchday={async (id) => {
                   const { error } = await supabase.from('matchday_plans').delete().eq('id', id);
-                  if (error) alert('Erro ao eliminar jogo: ' + error.message);
-                  else setMatchdayPlans((prev) => prev.filter((m) => String(m.id) !== id));
+                  if (error) {
+                    alert('Erro ao eliminar jogo: ' + error.message);
+                  } else {
+                    setMatchdayPlans((prev) => prev.filter((m) => String(m.id) !== String(id)));
+                  }
                 }}
               />
             )}
 
             {activeTab === 'wellness' && (
-              <WellnessModule matchdayPlans="{matchdayPlans}" players="{playersList}" trainingPlans="{trainingPlans}"/>
+              <WellnessModule
+                players={playersList}
+                trainingPlans={trainingPlans}
+                matchdayPlans={matchdayPlans}
+              />
             )}
 
-            {activeTab === 'admin' && isAdmin && <AdminModule/>}
-            {activeTab === 'players' && <PlayersModule/>}
+            {activeTab === 'admin' && isAdmin && <AdminModule />}
+            {activeTab === 'players' && <PlayersModule />}
             {activeTab === 'training_plan' && (
-              <TrainingPlannerModule onAddPlan="{handleAddTrainingPlan}" onUpdatePlan="{handleUpdateTrainingPlan}" plans="{trainingPlans}"/>
+              <TrainingPlannerModule
+                plans={trainingPlans}
+                onAddPlan={handleAddTrainingPlan}
+                onUpdatePlan={handleUpdateTrainingPlan}
+              />
             )}
-            {activeTab === 'training' && <TrainingModule players="{playersList}"/>}
+            {activeTab === 'training' && <TrainingModule players={playersList} />}
 
             {activeTab === 'matchday' && (
-              <MatchdayPlannerModule onAddPlan="{async" plans="{matchdayPlans}" players="{playersList}"> {
+              <MatchdayPlannerModule
+                players={playersList}
+                plans={matchdayPlans}
+                onAddPlan={async (p) => {
                   const payload = {
                     team_id: activeTeam.id,
                     date: p.date,
@@ -713,8 +752,11 @@ export default function App() {
                     .insert([payload])
                     .select()
                     .single();
-                  if (error) alert('Erro ao guardar o plano: ' + error.message);
-                  else if (data) setMatchdayPlans([mapMatchday(data), ...matchdayPlans]);
+                  if (error) {
+                    alert('Erro ao guardar o plano: ' + error.message);
+                  } else if (data) {
+                    setMatchdayPlans([mapMatchday(data), ...matchdayPlans]);
+                  }
                 }}
                 onUpdatePlan={async (p) => {
                   const payload = {
@@ -732,19 +774,26 @@ export default function App() {
                     .from('matchday_plans')
                     .update(payload)
                     .eq('id', p.id);
-                  if (error) alert('Erro ao atualizar o plano: ' + error.message);
-                  else setMatchdayPlans(matchdayPlans.map((item) => (item.id === p.id ? p : item)));
+                  if (error) {
+                    alert('Erro ao atualizar o plano: ' + error.message);
+                  } else {
+                    setMatchdayPlans(matchdayPlans.map((item) => (item.id === p.id ? p : item)));
+                  }
                 }}
               />
             )}
 
             {activeTab === 'match' && (
-              <MatchModule onAddReport="{handleAddMatchReport}" players="{playersList}" reports="{matchReports}"/>
+              <MatchModule
+                players={playersList}
+                reports={matchReports}
+                onAddReport={handleAddMatchReport}
+              />
             )}
-            {activeTab === 'future_scouting' && <FutureScoutingModule reports="{futureReports}"/>}
-            {activeTab === 'tactics' && <TacticalBoard players="{playersList}"/>}
-            {activeTab === 'stats' && <StatsModule players="{playersList}" reports="{matchReports}"/>}
-            {activeTab === 'account' && <MyAccount/>}
+            {activeTab === 'future_scouting' && <FutureScoutingModule reports={futureReports} />}
+            {activeTab === 'tactics' && <TacticalBoard players={playersList} />}
+            {activeTab === 'stats' && <StatsModule players={playersList} reports={matchReports} />}
+            {activeTab === 'account' && <MyAccount />}
           </div>
         </main>
 

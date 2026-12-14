@@ -87,10 +87,10 @@ export default function Dashboard({
   const [cursorYear, setCursorYear] = useState(now.getFullYear());
   const [cursorMonth, setCursorMonth] = useState(now.getMonth());
 
-  const [editTarget, setEditTarget] = useState<ScoutBalloonEvent null |>(null);
+  const [editTarget, setEditTarget] = useState(null as ScoutBalloonEvent | null);
   const [draftDate, setDraftDate] = useState('');
   const [draftLabel, setDraftLabel] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<ScoutBalloonEvent null |>(null);
+  const [deleteTarget, setDeleteTarget] = useState(null as ScoutBalloonEvent | null);
   const [busy, setBusy] = useState(false);
 
   const activeTeam = JSON.parse(localStorage.getItem('scoutpro_active_team') || '{}');
@@ -109,7 +109,7 @@ export default function Dashboard({
   );
 
   const eventsByDay = useMemo(() => {
-    const map: Record<string, ScoutBalloonEvent[]> = {};
+    const map: { [key: string]: ScoutBalloonEvent[] } = {};
 
     trainingPlans.forEach((t) => {
       const key = t.date;
@@ -181,7 +181,6 @@ export default function Dashboard({
 
   return (
     <div className="p-2 md:p-6 max-w-7xl mx-auto space-y-6">
-      {/* Topo e Atalhos */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800/60 pb-5">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-blue-400">
@@ -217,9 +216,7 @@ export default function Dashboard({
         </div>
       </div>
 
-      {/* Cartão do Calendário Mensal */}
       <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-4 md:p-6 shadow-xl">
-        {/* Controlo de Mês */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-5">
           <div className="flex items-center gap-3">
             <h3 className="text-lg font-bold text-white">{monthTitle}</h3>
@@ -258,7 +255,6 @@ export default function Dashboard({
           </div>
         </div>
 
-        {/* Grelha Mensal Responsiva */}
         <div className="overflow-x-auto custom-scrollbar pb-2">
           <div className="min-w-[760px]">
             <div className="grid grid-cols-7 gap-2 mb-2">
@@ -296,7 +292,6 @@ export default function Dashboard({
                       </span>
                     </div>
 
-                    {/* Balões de Treinos e Jogos */}
                     <div className="flex flex-col gap-1.5 mt-0.5">
                       {dayEvents.map((ev) => {
                         const isMatch = ev.kind === 'match';
@@ -352,7 +347,6 @@ export default function Dashboard({
         </div>
       </div>
 
-      {/* Modal Interno: Editar Balão */}
       {editTarget && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/80 backdrop-blur-sm p-4">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-md w-full shadow-2xl">
@@ -411,7 +405,6 @@ export default function Dashboard({
         </div>
       )}
 
-      {/* Modal Interno: Confirmar Eliminação */}
       {deleteTarget && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090e17]/80 backdrop-blur-sm p-4">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
