@@ -152,3 +152,17 @@ export interface MatchdayPlan {
   offensiveCornersBoard?: string;
   defensiveCornersBoard?: string;
 }
+
+export interface PlayerWellness {
+  id?: string;
+  teamId: string;
+  playerId: string;
+  eventId: string;
+  eventType: 'training' | 'match';
+  eventDate: string;
+  sleepQuality: number; // 1 a 5
+  currentFeeling: number; // 1 a 5
+  hasPain: boolean;
+  painLocation?: string;
+  painDetails?: string;
+}

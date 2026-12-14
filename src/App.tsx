@@ -10,6 +10,7 @@ import TacticalBoard from './TacticalBoard';
 import StatsModule from './StatsModule';
 import FutureScoutingModule from './FutureScoutingModule';
 import MatchdayPlannerModule from './MatchdayPlannerModule';
+import AthletePortal from './AthletePortal';
 import MyAccount from './MyAccount'; 
 import Login from './Login';
 import TeamSelection from './TeamSelection';
@@ -42,6 +43,7 @@ export default function App() {
   const [futureReports, setFutureReports] = useState<FutureOpponentScouting[]>([]);
   const [trainingPlans, setTrainingPlans] = useState<TrainingPlan[]>([]);
   const [matchdayPlans, setMatchdayPlans] = useState<MatchdayPlan[]>([]);
+  const [isAthleteMode, setIsAthleteMode] = useState(false);
   
   const [currentUser, setCurrentUser] = useState<StaffMember | null>(() => {
     const savedUser = localStorage.getItem('scoutpro_user');
@@ -154,18 +156,38 @@ export default function App() {
   }, [currentUser, handleLogout, updateActivity]);
 
   const handleLogin = async (user: string, pass: string) => {
-    const { data } = await supabase.from('staff').select('*').eq('username', user).eq('password', pass).single();
-    if (data) { 
-      const u = mapStaff(data);
-      if (data.must_change_password) {
+    const cleanUser = user.trim();
+    const cleanPass = pass.trim();
+
+    const { data, error } = await supabase
+      .from('staff')
+      .select('*')
+      .ilike('username', cleanUser)
+      .eq('password', cleanPass)
+      .limit(1);
+
+    if (error) {
+      setLoginError(`Erro de ligação à base de dados: ${error.message}`);
+      console.error('Erro Supabase Login:', error);
+      return;
+    }
+
+    if (data && data.length > 0) {
+      const row = data[0];
+      const u = mapStaff(row);
+      if (row.must_change_password) {
         setPendingPasswordChangeUser(u);
         setLoginError('');
       } else {
-        setCurrentUser(u); setLoginError(''); setActiveTeam(null);
+        setCurrentUser(u);
+        setLoginError('');
+        setActiveTeam(null);
         localStorage.setItem('scoutpro_user', JSON.stringify(u));
         localStorage.setItem('scoutpro_last_activity', Date.now().toString());
       }
-    } else setLoginError('Email ou palavra-passe incorretos.');
+    } else {
+      setLoginError('Email ou palavra-passe incorretos.');
+    }
   };
 
   const handleForcePasswordSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -216,7 +238,9 @@ export default function App() {
     );
   }
 
-  if (!currentUser) return <Login onLogin={handleLogin} error={loginError} />;
+  if (isAthleteMode) return <AthletePortal onExit={() => setIsAthleteMode(false)} />;
+  if (!currentUser) return <Login onLogin={handleLogin} error={loginError} onAthleteMode={() => setIsAthleteMode(true)} />;
+
   const isAdmin = currentUser.role === 'Administrador';
 
   const handleCreateTeam = async (t: Team) => {
@@ -343,14 +367,14 @@ export default function App() {
                 onAddPlan={async (p) => {
                   const payload = { team_id: activeTeam.id, date: p.date, opponent: p.opponent, game_objectives: p.gameObjectives, pressure_type: p.pressureType, pressure_notes: p.pressureNotes, warmup_exercises: p.warmupExercises, starting_eleven: p.startingEleven, offensive_corners: p.offensiveCorners, defensive_corners: p.defensiveCorners };
                   const { data, error } = await supabase.from('matchday_plans').insert([payload]).select().single();
-                  if (error) throw new Error(error.message);
-                  if (data) setMatchdayPlans([mapMatchday(data), ...matchdayPlans]);
+                  if (error) alert("Erro ao guardar o plano: " + error.message);
+                  else if (data) setMatchdayPlans([mapMatchday(data), ...matchdayPlans]);
                 }}
                 onUpdatePlan={async (p) => {
                   const payload = { date: p.date, opponent: p.opponent, game_objectives: p.gameObjectives, pressure_type: p.pressureType, pressure_notes: p.pressureNotes, warmup_exercises: p.warmupExercises, starting_eleven: p.startingEleven, offensive_corners: p.offensiveCorners, defensive_corners: p.defensiveCorners };
                   const { error } = await supabase.from('matchday_plans').update(payload).eq('id', p.id);
-                  if (error) throw new Error(error.message);
-                  setMatchdayPlans(matchdayPlans.map(item => item.id === p.id ? p : item));
+                  if (error) alert("Erro ao atualizar o plano: " + error.message);
+                  else setMatchdayPlans(matchdayPlans.map(item => item.id === p.id ? p : item));
                 }}
               />
             )}
