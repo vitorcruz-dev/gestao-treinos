@@ -2,8 +2,12 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from './supabase';
 import { Team, Player, PlayerWellness } from './types';
 
-interface AthletePortalProps {
+export interface AthletePortalProps {
   onExit: () => void;
+}
+
+interface AthletePlayer extends Player {
+  pin?: string;
 }
 
 interface AthleteDaySession {
@@ -47,6 +51,10 @@ const PAIN_ZONES = [
   'Ombro / Braço',
   'Outro',
 ];
+
+function sanitizePin(value: string): string {
+  return value.replace(/\D/g, '').slice(0, 4);
+}
 
 function toIsoDateString(year: number, month: number, day: number): string {
   const dt = new Date(year, month, day);
@@ -109,19 +117,36 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
 
   const [teams, setTeams] = useState<Team[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
-  const [players, setPlayers] = useState<Player[]>([]);
-  const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
+  const [players, setPlayers] = useState<AthletePlayer[]>([]);
+  const [selectedPlayer, setSelectedPlayer] = useState<AthletePlayer | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Estados de Autenticação por PIN
+  const [pendingPlayer, setPendingPlayer] = useState<AthletePlayer | null>(null);
+  const [loginPin, setLoginPin] = useState('');
+  const [loginPinError, setLoginPinError] = useState('');
+
+  // Navegação interna do Atleta: Calendário vs Minha Conta
+  const [athleteView, setAthleteView] = useState<'calendar' | 'account'>('calendar');
+
+  // Estados de "Minha Conta" (Alterar PIN)
+  const [currentPinInput, setCurrentPinInput] = useState('');
+  const [newPinInput, setNewPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [showPinDigits, setShowPinDigits] = useState(false);
+  const [pinSaving, setPinSaving] = useState(false);
+  const [pinFeedback, setPinFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const [sessions, setSessions] = useState<AthleteDaySession[]>([]);
   const [wellnessList, setWellnessList] = useState<PlayerWellness[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Navegação do Calendário Mensal
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
 
-  // Estado do Modal de Check-in
   const [activeSession, setActiveSession] = useState<AthleteDaySession | null>(null);
   const [sleepQuality, setSleepQuality] = useState<number>(4);
   const [currentFeeling, setCurrentFeeling] = useState<number>(4);
@@ -131,7 +156,6 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
   const [saving, setSaving] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
-  // 1. Carregar Equipas
   useEffect(() => {
     const loadTeams = async () => {
       setLoading(true);
@@ -151,7 +175,6 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
     loadTeams();
   }, []);
 
-  // 2. Carregar Atletas da equipa
   useEffect(() => {
     if (!selectedTeamId) return;
     const loadPlayers = async () => {
@@ -170,7 +193,10 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
             age: row.age,
             position: row.position,
             preferredFoot: row.preferred_foot,
+            birthDate: row.birth_date,
+            notes: row.notes,
             photoUrl: row.photo_url,
+            pin: row.pin ? String(row.pin).trim() : '0000',
           }))
         );
       }
@@ -178,7 +204,6 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
     loadPlayers();
   }, [selectedTeamId]);
 
-  // 3. Carregar apenas Datas de Treinos e Jogos (sem temas táticos) + Respostas do Atleta
   useEffect(() => {
     if (!selectedPlayer) return;
     const loadAthleteCalendar = async () => {
@@ -235,7 +260,7 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
       setLoading(false);
     };
     loadAthleteCalendar();
-  }, [selectedPlayer]);
+  }, [selectedPlayer?.id]);
 
   const monthHeaderLabel = useMemo(() => {
     const raw = new Date(viewYear, viewMonth, 1).toLocaleDateString('pt-PT', {
@@ -259,6 +284,96 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
     return grouped;
   }, [sessions]);
 
+  // ==========================================
+  // LÓGICA DE LOGIN COM PIN E MINHA CONTA
+  // ==========================================
+  const openPinPrompt = (player: AthletePlayer) => {
+    setPendingPlayer(player);
+    setLoginPin('');
+    setLoginPinError('');
+  };
+
+  const handleVerifyPin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingPlayer) return;
+
+    const expectedPin = pendingPlayer.pin && pendingPlayer.pin.length === 4 ? pendingPlayer.pin : '0000';
+
+    if (loginPin.length !== 4) {
+      setLoginPinError('Introduz os 4 números do teu PIN.');
+      return;
+    }
+
+    if (loginPin !== expectedPin) {
+      setLoginPinError('PIN incorreto. Tenta novamente.');
+      setLoginPin('');
+      return;
+    }
+
+    setSelectedPlayer(pendingPlayer);
+    setPendingPlayer(null);
+    setLoginPin('');
+    setLoginPinError('');
+    setAthleteView('calendar');
+    setPinFeedback(null);
+  };
+
+  const handleSwitchAthlete = () => {
+    setSelectedPlayer(null);
+    setAthleteView('calendar');
+    setCurrentPinInput('');
+    setNewPinInput('');
+    setConfirmPinInput('');
+    setPinFeedback(null);
+  };
+
+  const handleUpdatePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPlayer) return;
+
+    setPinFeedback(null);
+    const activePin = selectedPlayer.pin && selectedPlayer.pin.length === 4 ? selectedPlayer.pin : '0000';
+
+    if (currentPinInput !== activePin) {
+      setPinFeedback({ type: 'error', text: 'O PIN atual está incorreto.' });
+      return;
+    }
+
+    if (!/^\d{4}$/.test(newPinInput)) {
+      setPinFeedback({ type: 'error', text: 'O novo PIN deve conter exatamente 4 números.' });
+      return;
+    }
+
+    if (newPinInput !== confirmPinInput) {
+      setPinFeedback({ type: 'error', text: 'A confirmação não coincide com o novo PIN.' });
+      return;
+    }
+
+    setPinSaving(true);
+    const { error } = await supabase
+      .from('players')
+      .update({ pin: newPinInput })
+      .eq('id', selectedPlayer.id);
+    setPinSaving(false);
+
+    if (error) {
+      setPinFeedback({ type: 'error', text: 'Erro ao atualizar o PIN: ' + error.message });
+      return;
+    }
+
+    const updatedPlayer: AthletePlayer = { ...selectedPlayer, pin: newPinInput };
+    setSelectedPlayer(updatedPlayer);
+    setPlayers((prev) => prev.map((p) => (p.id === updatedPlayer.id ? updatedPlayer : p)));
+
+    setCurrentPinInput('');
+    setNewPinInput('');
+    setConfirmPinInput('');
+    setPinFeedback({ type: 'success', text: '✓ O teu PIN foi atualizado com sucesso!' });
+  };
+
+  // ==========================================
+  // LÓGICA DO CALENDÁRIO E WELLNESS
+  // ==========================================
   const changeMonth = (offset: number) => {
     const target = new Date(viewYear, viewMonth + offset, 1);
     setViewYear(target.getFullYear());
@@ -350,7 +465,7 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
   };
 
   // ==========================================
-  // ECRÃ 1: IDENTIFICAÇÃO DO ATLETA
+  // ECRÃ 1: SELEÇÃO DO ATLETA + MODAL DE PIN
   // ==========================================
   if (!selectedPlayer) {
     const filteredPlayers = players.filter((p) =>
@@ -370,7 +485,7 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
               <div>
                 <h1 className="text-xl font-bold text-white">Portal do Atleta</h1>
                 <p className="text-xs text-slate-400">
-                  Identifica-te para aceder ao teu calendário
+                  Seleciona o teu nome e introduz o teu PIN de 4 números
                 </p>
               </div>
             </div>
@@ -422,7 +537,8 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
               {filteredPlayers.map((player) => (
                 <button
                   key={player.id}
-                  onClick={() => setSelectedPlayer(player)}
+                  type="button"
+                  onClick={() => openPinPrompt(player)}
                   className="bg-[#151c2c] hover:bg-slate-800/80 border border-slate-800 hover:border-blue-500/50 p-4 rounded-2xl flex items-center gap-3.5 text-left transition-all group shadow-sm"
                 >
                   <div className="w-12 h-12 rounded-full bg-blue-600/20 border border-blue-500/30 overflow-hidden flex items-center justify-center text-blue-400 font-bold text-base shrink-0 group-hover:scale-105 transition-transform">
@@ -436,195 +552,398 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
                       player.name.charAt(0)
                     )}
                   </div>
-                  <div className="overflow-hidden">
+                  <div className="flex-1 overflow-hidden">
                     <p className="text-sm font-bold text-white truncate">{player.name}</p>
                     <span className="text-[11px] font-semibold text-blue-400 uppercase tracking-wider">
                       {player.position}
                     </span>
                   </div>
+                  <span className="text-slate-500 text-sm group-hover:text-blue-400 transition-colors">
+                    🔒
+                  </span>
                 </button>
               ))}
             </div>
           )}
         </div>
+
+        {/* MODAL DE INTRODUÇÃO DO PIN */}
+        {pendingPlayer && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090e17]/85 backdrop-blur-sm p-4">
+            <div className="bg-[#151c2c] border border-slate-700/70 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
+              <div className="flex flex-col items-center text-center mb-6">
+                <div className="w-16 h-16 rounded-full bg-blue-600/20 border-2 border-blue-500/50 overflow-hidden flex items-center justify-center text-blue-400 font-bold text-xl mb-3">
+                  {pendingPlayer.photoUrl ? (
+                    <img
+                      src={pendingPlayer.photoUrl}
+                      alt={pendingPlayer.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    pendingPlayer.name.charAt(0)
+                  )}
+                </div>
+                <h3 className="text-lg font-bold text-white">{pendingPlayer.name}</h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Introduz o teu PIN pessoal de 4 números
+                </p>
+              </div>
+
+              <form onSubmit={handleVerifyPin} className="space-y-4">
+                <input
+                  autoFocus
+                  required
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={4}
+                  value={loginPin}
+                  onChange={(e) => {
+                    setLoginPin(sanitizePin(e.target.value));
+                    if (loginPinError) setLoginPinError('');
+                  }}
+                  placeholder="••••"
+                  className="w-full bg-[#0f1523] border border-slate-700 focus:border-blue-500 rounded-xl py-3.5 px-4 text-center text-2xl font-black tracking-[0.6em] text-white outline-none"
+                />
+
+                {loginPinError && (
+                  <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-semibold p-2.5 rounded-lg text-center">
+                    {loginPinError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingPlayer(null)}
+                    className="py-2.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md transition-colors"
+                  >
+                    Entrar
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
+  const isDefaultPin = !selectedPlayer.pin || selectedPlayer.pin === '0000';
+
   // ==========================================
-  // ECRÃ 2: CALENDÁRIO MENSAL DO ATLETA
+  // ECRÃ 2: ÁREA DO ATLETA (CALENDÁRIO + MINHA CONTA)
   // ==========================================
   return (
     <div className="min-h-screen bg-[#090e17] text-slate-200 p-3 sm:p-6 md:p-8 flex flex-col items-center">
       <div className="w-full max-w-4xl space-y-5">
-        {/* Cabeçalho do Atleta */}
-        <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-lg">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-blue-600/20 border-2 border-blue-500/50 overflow-hidden flex items-center justify-center text-blue-400 font-bold text-lg shrink-0">
-              {selectedPlayer.photoUrl ? (
-                <img
-                  src={selectedPlayer.photoUrl}
-                  alt={selectedPlayer.name}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                selectedPlayer.name.charAt(0)
+        {/* Cabeçalho do Atleta + Navegação "Minha Conta" */}
+        <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-4 sm:p-5 space-y-4 shadow-lg">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-blue-600/20 border-2 border-blue-500/50 overflow-hidden flex items-center justify-center text-blue-400 font-bold text-lg shrink-0">
+                {selectedPlayer.photoUrl ? (
+                  <img
+                    src={selectedPlayer.photoUrl}
+                    alt={selectedPlayer.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  selectedPlayer.name.charAt(0)
+                )}
+              </div>
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-blue-400">
+                  Área do Atleta
+                </span>
+                <h2 className="text-lg sm:text-xl font-bold text-white">{selectedPlayer.name}</h2>
+                <p className="text-xs text-slate-400">{selectedPlayer.position}</p>
+              </div>
+            </div>
+
+            <div className="flex gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={handleSwitchAthlete}
+                className="flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+              >
+                Trocar Atleta
+              </button>
+              <button
+                type="button"
+                onClick={onExit}
+                className="flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-xs font-semibold bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white border border-red-500/20 transition-colors"
+              >
+                Sair
+              </button>
+            </div>
+          </div>
+
+          {/* Separadores: Calendário | Minha Conta */}
+          <div className="flex gap-2 pt-3 border-t border-slate-800/80">
+            <button
+              type="button"
+              onClick={() => setAthleteView('calendar')}
+              className={`flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+                athleteView === 'calendar'
+                  ? 'bg-blue-600 text-white shadow-md'
+                  : 'bg-[#0f1523] text-slate-400 hover:text-white border border-slate-800'
+              }`}
+            >
+              <span>📅</span> Calendário
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAthleteView('account');
+                setPinFeedback(null);
+              }}
+              className={`flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+                athleteView === 'account'
+                  ? 'bg-blue-600 text-white shadow-md'
+                  : 'bg-[#0f1523] text-slate-400 hover:text-white border border-slate-800'
+              }`}
+            >
+              <span>👤</span> Minha Conta
+              {isDefaultPin && (
+                <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" title="PIN padrão ativo" />
               )}
-            </div>
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-blue-400">
-                Check-in Diário
-              </span>
-              <h2 className="text-lg sm:text-xl font-bold text-white">{selectedPlayer.name}</h2>
-              <p className="text-xs text-slate-400">
-                Seleciona o treino ou jogo no calendário abaixo
-              </p>
-            </div>
-          </div>
-
-          <div className="flex gap-2 w-full sm:w-auto">
-            <button
-              onClick={() => setSelectedPlayer(null)}
-              className="flex-1 sm:flex-none px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
-            >
-              Trocar Atleta
-            </button>
-            <button
-              onClick={onExit}
-              className="flex-1 sm:flex-none px-4 py-2 rounded-lg text-xs font-semibold bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white border border-red-500/20 transition-colors"
-            >
-              Sair
             </button>
           </div>
         </div>
 
-        {/* Calendário Mensal */}
-        <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-3 sm:p-6 shadow-xl">
-          {/* Barra de Navegação do Mês e Legenda */}
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-5">
-            <div>
-              <h3 className="text-lg font-bold text-white">{monthHeaderLabel}</h3>
-              <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-400 mt-1">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block" /> Treino
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> Jogo
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Respondido
-                </span>
+        {/* ==========================================
+            VISTA: MINHA CONTA (EDITAR PIN 4 NÚMEROS)
+        ========================================== */}
+        {athleteView === 'account' ? (
+          <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-5 sm:p-8 shadow-xl max-w-lg mx-auto w-full">
+            <div className="flex justify-between items-start mb-6 pb-4 border-b border-slate-800">
+              <div>
+                <h3 className="text-lg font-bold text-white">👤 Minha Conta</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Altera o teu PIN de acesso pessoal (4 números).
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowPinDigits(!showPinDigits)}
+                className="px-3 py-1.5 rounded-lg bg-[#0f1523] border border-slate-700 text-[11px] font-semibold text-slate-300 hover:text-white transition-colors"
+              >
+                {showPinDigits ? '🙈 Ocultar' : '👁️ Mostrar'}
+              </button>
             </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-auto">
+            {isDefaultPin && (
+              <div className="mb-5 bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-medium p-3.5 rounded-xl">
+                ⚠️ Estás a usar o PIN por defeito (<strong>0000</strong>). Define um novo PIN pessoal para proteger a tua conta.
+              </div>
+            )}
+
+            <form onSubmit={handleUpdatePin} className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  PIN Atual (4 números)
+                </label>
+                <input
+                  required
+                  type={showPinDigits ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={4}
+                  value={currentPinInput}
+                  onChange={(e) => setCurrentPinInput(sanitizePin(e.target.value))}
+                  placeholder="0000"
+                  className="w-full bg-[#0f1523] border border-slate-700 focus:border-blue-500 rounded-xl p-3 text-base font-bold tracking-[0.4em] text-white outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Novo PIN (4 números)
+                </label>
+                <input
+                  required
+                  type={showPinDigits ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={4}
+                  value={newPinInput}
+                  onChange={(e) => setNewPinInput(sanitizePin(e.target.value))}
+                  placeholder="••••"
+                  className="w-full bg-[#0f1523] border border-slate-700 focus:border-blue-500 rounded-xl p-3 text-base font-bold tracking-[0.4em] text-white outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Confirmar Novo PIN
+                </label>
+                <input
+                  required
+                  type={showPinDigits ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={4}
+                  value={confirmPinInput}
+                  onChange={(e) => setConfirmPinInput(sanitizePin(e.target.value))}
+                  placeholder="••••"
+                  className="w-full bg-[#0f1523] border border-slate-700 focus:border-blue-500 rounded-xl p-3 text-base font-bold tracking-[0.4em] text-white outline-none"
+                />
+              </div>
+
+              {pinFeedback && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-semibold text-center border ${
+                    pinFeedback.type === 'success'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                      : 'bg-red-500/10 border-red-500/30 text-red-400'
+                  }`}
+                >
+                  {pinFeedback.text}
+                </div>
+              )}
+
               <button
-                type="button"
-                onClick={() => changeMonth(-1)}
-                className="px-3 py-1.5 rounded-lg bg-[#0f1523] hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-xs font-bold transition-colors"
+                type="submit"
+                disabled={pinSaving}
+                className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3.5 rounded-xl shadow-md transition-colors text-sm disabled:opacity-50 mt-2"
               >
-                ◀
+                {pinSaving ? 'A guardar...' : 'Guardar Novo PIN'}
               </button>
-              <button
-                type="button"
-                onClick={goToCurrentMonth}
-                className="px-3 py-1.5 rounded-lg bg-[#0f1523] hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-xs font-semibold transition-colors"
-              >
-                Hoje
-              </button>
-              <button
-                type="button"
-                onClick={() => changeMonth(1)}
-                className="px-3 py-1.5 rounded-lg bg-[#0f1523] hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-xs font-bold transition-colors"
-              >
-                ▶
-              </button>
-            </div>
+            </form>
           </div>
-
-          {loading ? (
-            <div className="text-center py-14 text-slate-400 text-sm">
-              A carregar calendário...
-            </div>
-          ) : (
-            <div>
-              {/* Cabeçalho dos Dias da Semana */}
-              <div className="grid grid-cols-7 gap-1 sm:gap-2 mb-1.5">
-                {WEEKDAY_LABELS.map((dayName) => (
-                  <div
-                    key={dayName}
-                    className="text-center text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 py-1"
-                  >
-                    {dayName}
-                  </div>
-                ))}
+        ) : (
+          /* ==========================================
+             VISTA: CALENDÁRIO MENSAL DO ATLETA
+          ========================================== */
+          <div className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-3 sm:p-6 shadow-xl">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-5">
+              <div>
+                <h3 className="text-lg font-bold text-white">{monthHeaderLabel}</h3>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-400 mt-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block" /> Treino
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> Jogo
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Respondido
+                  </span>
+                </div>
               </div>
 
-              {/* Grelha de Dias */}
-              <div className="grid grid-cols-7 gap-1 sm:gap-2">
-                {monthCells.map((cell) => {
-                  const daySessions = sessionsByDate[cell.isoDate] || [];
-                  const isToday = cell.isoDate === todayIso;
+              <div className="flex items-center gap-2 self-end sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => changeMonth(-1)}
+                  className="px-3 py-1.5 rounded-lg bg-[#0f1523] hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-xs font-bold transition-colors"
+                >
+                  ◀
+                </button>
+                <button
+                  type="button"
+                  onClick={goToCurrentMonth}
+                  className="px-3 py-1.5 rounded-lg bg-[#0f1523] hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-xs font-semibold transition-colors"
+                >
+                  Hoje
+                </button>
+                <button
+                  type="button"
+                  onClick={() => changeMonth(1)}
+                  className="px-3 py-1.5 rounded-lg bg-[#0f1523] hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-xs font-bold transition-colors"
+                >
+                  ▶
+                </button>
+              </div>
+            </div>
 
-                  return (
+            {loading ? (
+              <div className="text-center py-14 text-slate-400 text-sm">
+                A carregar calendário...
+              </div>
+            ) : (
+              <div>
+                <div className="grid grid-cols-7 gap-1 sm:gap-2 mb-1.5">
+                  {WEEKDAY_LABELS.map((dayName) => (
                     <div
-                      key={cell.isoDate}
-                      className={`min-h-[78px] sm:min-h-[104px] rounded-xl p-1.5 sm:p-2 border flex flex-col gap-1 transition-colors ${
-                        cell.isCurrentMonth
-                          ? 'bg-[#0f1523] border-slate-800/90'
-                          : 'bg-[#0b101b]/50 border-slate-800/40 opacity-40'
-                      } ${isToday ? 'ring-1 ring-blue-500 border-blue-500/60' : ''}`}
+                      key={dayName}
+                      className="text-center text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 py-1"
                     >
-                      <span
-                        className={`text-[11px] sm:text-xs font-bold w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center ${
-                          isToday ? 'bg-blue-600 text-white' : 'text-slate-400'
-                        }`}
-                      >
-                        {cell.dayNumber}
-                      </span>
-
-                      <div className="flex flex-col gap-1 mt-0.5">
-                        {daySessions.map((session) => {
-                          const answered = Boolean(getWellnessForSession(session));
-                          const isMatch = session.type === 'match';
-                          const label = isMatch ? 'Jogo' : 'Treino';
-                          const icon = answered ? '✓' : isMatch ? '🏟️' : '⚽';
-
-                          let colorStyle =
-                            'bg-blue-600/20 border-blue-500/40 text-blue-200 hover:bg-blue-600/35';
-                          if (answered) {
-                            colorStyle =
-                              'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30';
-                          } else if (isMatch) {
-                            colorStyle =
-                              'bg-amber-500/20 border-amber-500/40 text-amber-200 hover:bg-amber-500/35';
-                          }
-
-                          return (
-                            <button
-                              key={`${session.type}-${session.id}`}
-                              type="button"
-                              onClick={() => openCheckin(session)}
-                              className={`w-full rounded-lg px-1 sm:px-2 py-1 sm:py-1.5 border text-[10px] sm:text-[11px] font-bold flex items-center justify-center sm:justify-start gap-1 transition-all active:scale-95 ${colorStyle}`}
-                            >
-                              <span className="shrink-0">{icon}</span>
-                              <span className="truncate">{label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {dayName}
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-7 gap-1 sm:gap-2">
+                  {monthCells.map((cell) => {
+                    const daySessions = sessionsByDate[cell.isoDate] || [];
+                    const isToday = cell.isoDate === todayIso;
+
+                    return (
+                      <div
+                        key={cell.isoDate}
+                        className={`min-h-[78px] sm:min-h-[104px] rounded-xl p-1.5 sm:p-2 border flex flex-col gap-1 transition-colors ${
+                          cell.isCurrentMonth
+                            ? 'bg-[#0f1523] border-slate-800/90'
+                            : 'bg-[#0b101b]/50 border-slate-800/40 opacity-40'
+                        } ${isToday ? 'ring-1 ring-blue-500 border-blue-500/60' : ''}`}
+                      >
+                        <span
+                          className={`text-[11px] sm:text-xs font-bold w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center ${
+                            isToday ? 'bg-blue-600 text-white' : 'text-slate-400'
+                          }`}
+                        >
+                          {cell.dayNumber}
+                        </span>
+
+                        <div className="flex flex-col gap-1 mt-0.5">
+                          {daySessions.map((session) => {
+                            const answered = Boolean(getWellnessForSession(session));
+                            const isMatch = session.type === 'match';
+                            const label = isMatch ? 'Jogo' : 'Treino';
+                            const icon = answered ? '✓' : isMatch ? '🏟️' : '⚽';
+
+                            let colorStyle =
+                              'bg-blue-600/20 border-blue-500/40 text-blue-200 hover:bg-blue-600/35';
+                            if (answered) {
+                              colorStyle =
+                                'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30';
+                            } else if (isMatch) {
+                              colorStyle =
+                                'bg-amber-500/20 border-amber-500/40 text-amber-200 hover:bg-amber-500/35';
+                            }
+
+                            return (
+                              <button
+                                key={`${session.type}-${session.id}`}
+                                type="button"
+                                onClick={() => openCheckin(session)}
+                                className={`w-full rounded-lg px-1 sm:px-2 py-1 sm:py-1.5 border text-[10px] sm:text-[11px] font-bold flex items-center justify-center sm:justify-start gap-1 transition-all active:scale-95 ${colorStyle}`}
+                              >
+                                <span className="shrink-0">{icon}</span>
+                                <span className="truncate">{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* ==========================================
-          MODAL: QUESTIONÁRIO DE BEM-ESTAR (3 QUESTÕES)
-      ========================================== */}
+      {/* MODAL DE QUESTIONÁRIO DE BEM-ESTAR */}
       {activeSession && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090e17]/85 backdrop-blur-sm p-4 overflow-y-auto">
           <div className="bg-[#151c2c] border border-slate-700/60 rounded-2xl p-6 max-w-lg w-full shadow-2xl my-auto">
@@ -647,7 +966,6 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
             </div>
 
             <form onSubmit={handleSaveWellness} className="space-y-6">
-              {/* QUESTÃO 1: COMO DORMISTE? */}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-3">
                   1. Como é que dormiste?
@@ -671,7 +989,6 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
                 </div>
               </div>
 
-              {/* QUESTÃO 2: COMO TE SENTES AGORA? */}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-3">
                   2. Como te sentes agora?
@@ -695,7 +1012,6 @@ export default function AthletePortal({ onExit }: AthletePortalProps) {
                 </div>
               </div>
 
-              {/* QUESTÃO 3: TENS ALGUMA DOR A REPORTAR? */}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-3">
                   3. Tens alguma dor a reportar?
